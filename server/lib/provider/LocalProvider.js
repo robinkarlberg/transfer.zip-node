@@ -88,6 +88,13 @@ export class LocalProvider extends BaseProvider {
     return { ok: true }
   }
 
+  async openPreview(key, size) {
+    const path = this.translateDatastoreKeyPath(key)
+    const stat = await fs.stat(path)
+    if (stat.size !== size) throw new Error("Preview size mismatch")
+    return _fs.createReadStream(path)
+  }
+
   async prepareBundleSaved(transferId, fileName) {
     const path = this.translateDatastoreKeyPath(this.getBundleKey(transferId))
     const fileStream = await fs.open(path, 'r')

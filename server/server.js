@@ -231,7 +231,43 @@ const handleControlUploadComplete = async (req) => {
 app.register(async function (app) {
   await app.register(fastifyFormbody)
 
-  app.post('/download', { preHandler: needsScope('download', true) }, handleDownload)
+  // A native attachment or S3 redirect has no success event in the page that submitted the form.
+  const receipts = await zipperQueue.client
+  const receiptKey = id => `download-start:${id}`
+  app.post("/download", { preHandler: needsScope("download", true) }, async (req, reply) => {
+    const { downloadId } = req.auth
+    if (downloadId) {
+      let recorded = false
+      const record = () => {
+        if (recorded) return
+        recorded = true
+        const status = reply.statusCode < 400 ? "started" : "failed"
+        receipts.set(receiptKey(downloadId), status, "EX", 60)
+          .catch(err => req.log.error(err, "Could not record download status"))
+      }
+      reply.raw.once("finish", record)
+      // Large on-demand ZIP streams can outlive the one-minute token.
+      reply.raw.once("pipe", source => source.once("data", record))
+    }
+    return handleDownload(req, reply)
+  })
+
+  app.post("/preview", { preHandler: needsScope("preview") }, async (req, reply) => {
+    const { tid, filesCount, fileId, size } = req.auth
+    // Only the signed file is readable. Single-file uploads use the bundle key.
+    const key = filesCount === 1 ? provider.getBundleKey(tid) : await provider.getTransferFileKey(tid, fileId)
+    const stream = await provider.openPreview(key, size)
+    return reply.type("application/octet-stream")
+      .header("Cache-Control", "private, no-store")
+      .header("X-Content-Type-Options", "nosniff")
+      .send(stream)
+  })
+
+  app.post("/download/status", { preHandler: needsScope("download") }, async (req, reply) => {
+    if (!req.auth.downloadId) return reply.badRequest("Missing download ID")
+    const status = await receipts.get(receiptKey(req.auth.downloadId))
+    return { success: true, status: status || "pending" }
+  })
 })
 
 app.route({

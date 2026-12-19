@@ -156,6 +156,15 @@ export class S3Provider extends BaseProvider {
     return { ok: true }
   }
 
+  async openPreview(key, size) {
+    const { Body, ContentLength } = await getObject(this.client, this.config.bucket, key)
+    if (ContentLength !== size) {
+      Body.destroy()
+      throw new Error("Preview size mismatch")
+    }
+    return Body
+  }
+
   async prepareBundleSaved(transferId, fileName) {
     const key = this.getBundleKey(transferId)
     const url = await signDownload({
